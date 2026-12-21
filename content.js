@@ -3,6 +3,25 @@
   const pageKey = `${location.pathname}${location.search}`;
   const lastSave = new WeakMap();
   const pendingResume = new WeakSet();
+  let autoplayEnabled = true;
+  let sleepTimer = null;
+  let sleepAtEnd = false;
+  let setSleepStatus = () => {};
+
+  const prefsReady = new Promise((resolve) =>
+    chrome.storage.sync.get("autoplay", (res) => {
+      autoplayEnabled = res?.autoplay !== false;
+      resolve(autoplayEnabled);
+    })
+  );
+
+  chrome.storage.onChanged?.addListener((changes, area) => {
+    if (area === "sync" && changes.autoplay) {
+      autoplayEnabled = changes.autoplay.newValue !== false;
+      const cb = document.getElementById("mca-autoplay");
+      if (cb) cb.checked = autoplayEnabled;
+    }
+  });
 
   const fmtTime = (s) => {
     const t = Math.max(0, Math.floor(s));
@@ -154,6 +173,16 @@
       if (!(audio instanceof HTMLAudioElement)) return;
       saveProgress(audio);
 
+      if (sleepAtEnd) {
+        sleepAtEnd = false;
+        const sel = document.getElementById("mca-sleep");
+        if (sel) sel.value = "";
+        setSleepStatus("", "Temporizador finalizado al terminar el audio.");
+        return;
+      }
+
+      if (!autoplayEnabled) return;
+
       const idx = audios.indexOf(audio);
       const next = idx >= 0 ? audios[idx + 1] : null;
       if (!next) return;
@@ -172,9 +201,96 @@
     if (active) saveProgress(active);
   });
 
-  // --- Auto-retomar en la página de la peli/serie ---
+  // --- Opciones de reproducción (autoplay + temporizador) y auto-retomar ---
   if (audios.length) {
-    getProgressList().then((items) => {
+    const bar = document.createElement("section");
+    bar.setAttribute("aria-label", "Opciones de reproducción");
+
+    const autoLabel = document.createElement("label");
+    const autoCheck = document.createElement("input");
+    autoCheck.type = "checkbox";
+    autoCheck.id = "mca-autoplay";
+    autoCheck.checked = autoplayEnabled;
+    autoCheck.addEventListener("change", () => {
+      autoplayEnabled = autoCheck.checked;
+      chrome.storage.sync.set({ autoplay: autoplayEnabled });
+    });
+    autoLabel.append(autoCheck, " Reproducción automática");
+
+    const sleepLabel = document.createElement("label");
+    sleepLabel.htmlFor = "mca-sleep";
+    sleepLabel.textContent = " Temporizador ";
+
+    const sleepSelect = document.createElement("select");
+    sleepSelect.id = "mca-sleep";
+    for (const [val, text] of [
+      ["", "Desactivado"],
+      ["15", "15 minutos"],
+      ["30", "30 minutos"],
+      ["45", "45 minutos"],
+      ["60", "1 hora"],
+      ["90", "1 hora y 30 min"],
+      ["end", "Al terminar este audio"],
+    ]) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = text;
+      sleepSelect.appendChild(opt);
+    }
+
+    const sleepInfo = document.createElement("span");
+    const sleepNotice = document.createElement("span");
+    sleepNotice.setAttribute("role", "status");
+
+    setSleepStatus = (info, announce) => {
+      sleepInfo.textContent = info ? ` ${info}` : "";
+      sleepNotice.textContent = announce ? ` ${announce}` : "";
+    };
+
+    sleepSelect.addEventListener("change", () => {
+      if (sleepTimer) {
+        clearTimeout(sleepTimer);
+        sleepTimer = null;
+      }
+      sleepAtEnd = false;
+
+      const val = sleepSelect.value;
+      if (!val) {
+        setSleepStatus("", "Temporizador desactivado.");
+        return;
+      }
+      if (val === "end") {
+        sleepAtEnd = true;
+        setSleepStatus("Se detiene al terminar este audio.", "Temporizador activado: al terminar este audio.");
+        return;
+      }
+
+      const mins = Number(val);
+      const endTime = new Date(Date.now() + mins * 60000);
+      const hh = String(endTime.getHours()).padStart(2, "0");
+      const mm = String(endTime.getMinutes()).padStart(2, "0");
+      setSleepStatus(`Se pausa a las ${hh}:${mm}.`, `Temporizador activado: ${mins} minutos.`);
+      sleepTimer = setTimeout(() => {
+        sleepTimer = null;
+        for (const a of audios) {
+          if (!a.paused) a.pause();
+        }
+        sleepSelect.value = "";
+        setSleepStatus("", "Temporizador finalizado: reproducción pausada.");
+      }, mins * 60000);
+    });
+
+    bar.append(autoLabel, " ", sleepLabel, sleepSelect, sleepInfo, sleepNotice);
+    const heading = document.querySelector("#main h1, main h1, h1");
+    if (heading) {
+      heading.after(bar);
+    } else {
+      const main = document.querySelector("#main, main, [role='main']");
+      (main || document.body).prepend(bar);
+    }
+
+    Promise.all([prefsReady, getProgressList()]).then(([, items]) => {
+      autoCheck.checked = autoplayEnabled;
       const latest = items.find((item) => item.url === pageKey);
       if (!latest) return;
 
@@ -205,7 +321,7 @@
         audio.load();
       }
 
-      audio.play().catch(() => {});
+      if (autoplayEnabled) audio.play().catch(() => {});
     });
   }
 

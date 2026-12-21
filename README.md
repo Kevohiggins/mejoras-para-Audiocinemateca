@@ -9,7 +9,8 @@ Extensión no oficial para Chrome/Edge/Brave que suma atajos de teclado, Continu
 - Atajos de teclado que se activan cuando el foco está dentro de un reproductor.
 - Continuar viendo debajo de los menús principales. Muestra 5 ítems con botón para expandir/contraer (`Ver todos` / `Mostrar menos`), `Quitar` por ítem y `Limpiar historial`.
 - Auto-retomar: al abrir una película, serie, documental o cortometraje empezado, enfoca el reproductor correspondiente, salta al minuto guardado e intenta reproducir.
-- Reproducción automática: al terminar un capítulo en una serie, enfoca el siguiente y lo reproduce.
+- Reproducción automática: al terminar un capítulo en una serie, enfoca el siguiente y lo reproduce. Se puede activar o desactivar desde la barra Opciones de reproducción (en la misma página, debajo del título).
+- Temporizador de apagado: pausa automáticamente la reproducción pasados 15, 30, 45, 60 o 90 minutos, o al terminar el audio actual.
 - Un solo reproductor a la vez: al reproducir un audio, pausa automáticamente cualquier otro que esté sonando en la misma página.
 
 ## Atajos
