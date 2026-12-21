@@ -32,5 +32,5 @@ Extensión no oficial para Chrome/Edge/Brave que suma atajos de teclado, Continu
 
 ## Notas sobre la reproducción automática
 
-- Si no arranca solo al retomar (puede pasar en perfiles nuevos o en Edge/Brave/Firefox), entrá en el botón de información  del sitio que está cerca de la barra de direcciones, andá a Configuración del sitio y cambiá Sonido o Reproducción automática a Permitir para `audiocinemateca.com`. Mientras tanto, el botón Reproducir queda enfocado para arrancar con `Espacio` o `Enter`. En Chrome suele habilitarse solo con el uso habitual del sitio.
+- Si no arranca solo al retomar (puede pasar en perfiles nuevos o en Edge o Brave), entrá en el botón de información  del sitio que está cerca de la barra de direcciones, andá a Configuración del sitio y cambiá Sonido o Reproducción automática a Permitir para `audiocinemateca.com`. Mientras tanto, el botón Reproducir queda enfocado para arrancar con `Espacio` o `Enter`. En Chrome suele habilitarse solo con el uso habitual del sitio.
 - Antes de reportar que no pasa al siguiente capítulo, fijate si el audio realmente terminó: muchos episodios en Audiocinemateca tienen alrededor de un minuto de silencio al final antes de cortar, y el cambio automático recién se dispara cuando el archivo termina.
