@@ -1,0 +1,36 @@
+# Mejoras para Audiocinemateca
+
+Extensión no oficial para Chrome/Edge/Brave que suma atajos de teclado, Continuar viendo y reproducción automática al sitio [audiocinemateca.com](https://audiocinemateca.com), sin modificar su diseño original.
+
+> Proyecto independiente y no oficial. No afiliado a Audiocinemateca.
+
+## Funciones
+
+- Atajos de teclado que se activan cuando el foco está dentro de un reproductor.
+- Continuar viendo debajo de los menús principales. Muestra 5 ítems con botón para expandir/contraer (`Ver todos` / `Mostrar menos`), `Quitar` por ítem y `Limpiar historial`.
+- Auto-retomar: al abrir una película, serie, documental o cortometraje empezado, enfoca el reproductor correspondiente, salta al minuto guardado e intenta reproducir.
+- Reproducción automática: al terminar un capítulo en una serie, enfoca el siguiente y lo reproduce.
+- Un solo reproductor a la vez: al reproducir un audio, pausa automáticamente cualquier otro que esté sonando en la misma página.
+
+## Atajos
+
+| Tecla | Acción |
+| --- | --- |
+| `Espacio` o `K` | Reproducir / Pausar |
+| `←` o `J` | Retroceder 10s (`Shift` + tecla: 30s) |
+| `→` o `L` | Avanzar 10s (`Shift` + tecla: 30s) |
+| `↑` / `↓` | Volumen +5% / -5% |
+| `M` | Silenciar / Quitar silencio |
+| `0`–`9` | Saltar al 0%–90% |
+
+## Instalación
+
+1. Descargá el repositorio (o el `.zip` desde GitHub) y descomprimilo.
+2. Abrí `chrome://extensions` (o `edge://extensions`).
+3. Activá Modo de desarrollador.
+4. Hacé clic en Cargar descomprimida y elegí la carpeta `mejoras-para-audiocinemateca`.
+
+## Notas sobre la reproducción automática
+
+- Si no arranca solo al retomar (puede pasar en perfiles nuevos o en Edge/Brave/Firefox), entrá en el botón de información  del sitio que está cerca de la barra de direcciones, andá a Configuración del sitio y cambiá Sonido o Reproducción automática a Permitir para `audiocinemateca.com`. Mientras tanto, el botón Reproducir queda enfocado para arrancar con `Espacio` o `Enter`. En Chrome suele habilitarse solo con el uso habitual del sitio.
+- Antes de reportar que no pasa al siguiente capítulo, fijate si el audio realmente terminó: muchos episodios en Audiocinemateca tienen alrededor de un minuto de silencio al final antes de cortar, y el cambio automático recién se dispara cuando el archivo termina.

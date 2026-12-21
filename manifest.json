@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Mejoras para Audiocinemateca",
+  "version": "1.0.0",
+  "description": "Extensión no oficial: atajos de teclado, continuar viendo y reproducción automática para Audiocinemateca.",
+  "permissions": [
+    "storage"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://audiocinemateca.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
