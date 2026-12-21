@@ -3,6 +3,8 @@
   const pageKey = `${location.pathname}${location.search}`;
   const lastSave = new WeakMap();
   const pendingResume = new WeakSet();
+  const resumedAudios = new WeakSet();
+  const savedMarks = new Map();
   let autoplayEnabled = true;
   let sleepTimer = null;
   let sleepAtEnd = false;
@@ -96,26 +98,80 @@
   };
 
   // --- Atajos de teclado (solo con foco dentro de un reproductor) ---
+  const audios = Array.from(document.querySelectorAll("audio"));
+
+  const resumeAudio = (audio, forceLoad = true) => {
+    if (!audio?.id || resumedAudios.has(audio)) return;
+    const saved = savedMarks.get(audio.id);
+    if (!saved || saved.time <= 0) return;
+    resumedAudios.add(audio);
+
+    const applySeek = () => {
+      pendingResume.delete(audio);
+      if (saved.time > 0 && saved.time < (audio.duration || Infinity) - 5) {
+        audio.currentTime = saved.time;
+      }
+    };
+
+    if (audio.readyState >= 1) {
+      applySeek();
+    } else {
+      pendingResume.add(audio);
+      audio.addEventListener("loadedmetadata", applySeek, { once: true });
+      if (forceLoad) {
+        audio.preload = "metadata";
+        audio.load();
+      }
+    }
+  };
+
+  const jumpToAudio = (current, delta) => {
+    const idx = audios.indexOf(current);
+    const target = idx >= 0 ? audios[idx + delta] : null;
+    if (!target) return;
+    if (!current.paused) current.pause();
+    const section = getSectionForAudio(target);
+    const focusTarget = section?.querySelector("button");
+    focusTarget?.scrollIntoView({ block: "center" });
+    focusTarget?.focus();
+    resumeAudio(target, true);
+    target.play().catch(() => {});
+  };
+
   document.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.altKey || e.metaKey || (e.ctrlKey && e.shiftKey)) return;
 
     const audio = getFocusedAudio(e.target);
     if (!audio) return;
 
     const key = e.key.toLowerCase();
-    const step = e.shiftKey ? 30 : 10;
 
-    if (e.code === "Space" || key === "k") {
+    if (key === "arrowleft" || key === "arrowright") {
+      const step = e.ctrlKey ? 30 : e.shiftKey ? 60 : 10;
+      e.preventDefault();
+      audio.currentTime =
+        key === "arrowleft"
+          ? Math.max(0, audio.currentTime - step)
+          : Math.min(audio.duration || Infinity, audio.currentTime + step);
+      return;
+    }
+
+    if (e.ctrlKey) return;
+
+    if (e.shiftKey && (key === "n" || key === "p")) {
+      e.preventDefault();
+      jumpToAudio(audio, key === "n" ? 1 : -1);
+    } else if (e.code === "Space" || key === "k") {
       e.preventDefault();
       audio.paused ? audio.play() : audio.pause();
-    } else if (key === "arrowleft" || key === "j") {
+    } else if (key === "j") {
       e.preventDefault();
-      audio.currentTime = Math.max(0, audio.currentTime - step);
-    } else if (key === "arrowright" || key === "l") {
+      audio.currentTime = Math.max(0, audio.currentTime - (e.shiftKey ? 60 : 10));
+    } else if (key === "l") {
       e.preventDefault();
       audio.currentTime = Math.min(
         audio.duration || Infinity,
-        audio.currentTime + step
+        audio.currentTime + (e.shiftKey ? 60 : 10)
       );
     } else if (key === "arrowup") {
       e.preventDefault();
@@ -132,7 +188,6 @@
   });
 
   // --- Guardado de progreso + un solo reproductor a la vez + reproducción automática ---
-  const audios = Array.from(document.querySelectorAll("audio"));
 
   document.addEventListener(
     "play",
@@ -141,6 +196,7 @@
       for (const a of audios) {
         if (a !== e.target && !a.paused) a.pause();
       }
+      resumeAudio(e.target, false);
     },
     true
   );
@@ -183,15 +239,7 @@
 
       if (!autoplayEnabled) return;
 
-      const idx = audios.indexOf(audio);
-      const next = idx >= 0 ? audios[idx + 1] : null;
-      if (!next) return;
-
-      const section = getSectionForAudio(next);
-      const focusTarget = section?.querySelector("button");
-      focusTarget?.scrollIntoView({ block: "center" });
-      focusTarget?.focus();
-      next.play().catch(() => {});
+      jumpToAudio(audio, 1);
     },
     true
   );
@@ -281,7 +329,10 @@
     });
 
     bar.append(autoLabel, " ", sleepLabel, sleepSelect, sleepInfo, sleepNotice);
-    const heading = document.querySelector("#main h1, main h1, h1");
+    const h2 = Array.from(document.querySelectorAll("h2")).find((el) =>
+      /reproducci[oó]n y descarga/i.test(el.textContent || "")
+    );
+    const heading = h2 || document.querySelector("#main h1, main h1, h1");
     if (heading) {
       heading.after(bar);
     } else {
@@ -291,6 +342,9 @@
 
     Promise.all([prefsReady, getProgressList()]).then(([, items]) => {
       autoCheck.checked = autoplayEnabled;
+      for (const item of items) {
+        if (item.url === pageKey) savedMarks.set(item.id, item);
+      }
       const latest = items.find((item) => item.url === pageKey);
       if (!latest) return;
 
@@ -302,25 +356,7 @@
       playBtn?.scrollIntoView({ block: "center" });
       playBtn?.focus();
 
-      let seeked = false;
-      const applySeek = () => {
-        pendingResume.delete(audio);
-        if (seeked) return;
-        if (latest.time > 0 && latest.time < (audio.duration || Infinity) - 5) {
-          audio.currentTime = latest.time;
-          seeked = true;
-        }
-      };
-
-      if (audio.readyState >= 1) {
-        applySeek();
-      } else {
-        pendingResume.add(audio);
-        audio.addEventListener("loadedmetadata", applySeek, { once: true });
-        audio.preload = "metadata";
-        audio.load();
-      }
-
+      resumeAudio(audio, true);
       if (autoplayEnabled) audio.play().catch(() => {});
     });
   }
@@ -351,10 +387,18 @@
           return;
         }
         if (current.length >= 450) {
-          notice.textContent = `Tenés ${current.length} títulos guardados (cerca del límite de 512). Te recomendamos quitar algunos o limpiar el historial.`;
+          notice.textContent = `Tenés ${current.length} marcas guardadas (cerca del límite de 512). Te recomendamos quitar algunos títulos o limpiar el historial.`;
         }
 
-        const visible = expanded ? current : current.slice(0, 5);
+        const seen = new Set();
+        const latestPerTitle = [];
+        for (const x of current) {
+          if (seen.has(x.url)) continue;
+          seen.add(x.url);
+          latestPerTitle.push(x);
+        }
+
+        const visible = expanded ? latestPerTitle : latestPerTitle.slice(0, 5);
         for (const item of visible) {
           const li = document.createElement("li");
           const a = document.createElement("a");
@@ -369,10 +413,11 @@
           rm.textContent = "Quitar";
           rm.setAttribute("aria-label", `Quitar ${item.title} de continuar viendo`);
           rm.addEventListener("click", () => {
-            chrome.storage.sync.remove(`${PREFIX}${item.url}#${item.id}`, () => {
-              current = current.filter(
-                (x) => !(x.url === item.url && x.id === item.id)
-              );
+            const keys = current
+              .filter((x) => x.url === item.url)
+              .map((x) => `${PREFIX}${x.url}#${x.id}`);
+            chrome.storage.sync.remove(keys, () => {
+              current = current.filter((x) => x.url !== item.url);
               render();
             });
           });
@@ -381,12 +426,12 @@
           list.appendChild(li);
         }
 
-        if (current.length > 5) {
+        if (latestPerTitle.length > 5) {
           const toggle = document.createElement("button");
           toggle.type = "button";
           toggle.textContent = expanded
             ? "Mostrar menos"
-            : `Ver todos (${current.length})`;
+            : `Ver todos (${latestPerTitle.length})`;
           toggle.addEventListener("click", () => {
             expanded = !expanded;
             render();
