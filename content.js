@@ -1,5 +1,6 @@
 (() => {
   const PREFIX = "p:";
+  const store = chrome.storage.local;
   const pageKey = `${location.pathname}${location.search}`;
   const lastSave = new WeakMap();
   const pendingResume = new WeakSet();
@@ -11,14 +12,27 @@
   let setSleepStatus = () => {};
 
   const prefsReady = new Promise((resolve) =>
-    chrome.storage.sync.get("autoplay", (res) => {
-      autoplayEnabled = res?.autoplay !== false;
-      resolve(autoplayEnabled);
+    store.get(null, (local) => {
+      if (local?.migratedFromSync || !chrome.storage.sync) {
+        autoplayEnabled = local?.autoplay !== false;
+        resolve(autoplayEnabled);
+        return;
+      }
+      chrome.storage.sync.get(null, (syncAll) => {
+        const patch = { migratedFromSync: true };
+        for (const [k, v] of Object.entries(syncAll || {})) {
+          if ((k.startsWith(PREFIX) || k === "autoplay") && !(k in (local || {}))) {
+            patch[k] = v;
+          }
+        }
+        autoplayEnabled = ("autoplay" in patch ? patch.autoplay : local?.autoplay) !== false;
+        store.set(patch, () => resolve(autoplayEnabled));
+      });
     })
   );
 
   chrome.storage.onChanged?.addListener((changes, area) => {
-    if (area === "sync" && changes.autoplay) {
+    if (area === "local" && changes.autoplay) {
       autoplayEnabled = changes.autoplay.newValue !== false;
       const cb = document.getElementById("mca-autoplay");
       if (cb) cb.checked = autoplayEnabled;
@@ -57,13 +71,16 @@
   };
 
   const getProgressList = () =>
-    new Promise((resolve) =>
-      chrome.storage.sync.get(null, (all) => {
-        const items = Object.entries(all || {})
-          .filter(([k]) => k.startsWith(PREFIX))
-          .map(([, v]) => v);
-        resolve(items.sort((a, b) => b.ts - a.ts));
-      })
+    prefsReady.then(
+      () =>
+        new Promise((resolve) =>
+          store.get(null, (all) => {
+            const items = Object.entries(all || {})
+              .filter(([k]) => k.startsWith(PREFIX))
+              .map(([, v]) => v);
+            resolve(items.sort((a, b) => b.ts - a.ts));
+          })
+        )
     );
 
   const saveProgress = (audio) => {
@@ -71,11 +88,11 @@
     const key = `${PREFIX}${pageKey}#${audio.id}`;
 
     if (audio.currentTime >= audio.duration - 15 || audio.currentTime < 5) {
-      chrome.storage.sync.remove(key);
+      store.remove(key);
       return;
     }
 
-    const data = {
+    store.set({
       [key]: {
         url: pageKey,
         id: audio.id,
@@ -84,16 +101,6 @@
         duration: Math.floor(audio.duration),
         ts: Date.now(),
       },
-    };
-
-    chrome.storage.sync.set(data, () => {
-      if (!chrome.runtime.lastError) return;
-      getProgressList().then((items) => {
-        const oldest = items.slice(-10).map((x) => `${PREFIX}${x.url}#${x.id}`);
-        if (oldest.length) {
-          chrome.storage.sync.remove(oldest, () => chrome.storage.sync.set(data));
-        }
-      });
     });
   };
 
@@ -261,7 +268,7 @@
     autoCheck.checked = autoplayEnabled;
     autoCheck.addEventListener("change", () => {
       autoplayEnabled = autoCheck.checked;
-      chrome.storage.sync.set({ autoplay: autoplayEnabled });
+      store.set({ autoplay: autoplayEnabled });
     });
     autoLabel.append(autoCheck, " Reproducción automática");
 
@@ -364,8 +371,6 @@
   // --- Sección "Continuar viendo" en el inicio ---
   if (location.pathname === "/") {
     getProgressList().then((items) => {
-      if (!items.length) return;
-
       const section = document.createElement("nav");
       section.className = "block block-menu";
       section.setAttribute("aria-label", "Continuar viendo");
@@ -375,20 +380,32 @@
       notice.setAttribute("role", "status");
       const list = document.createElement("ul");
       const actions = document.createElement("div");
+
+      const fileInput = document.createElement("input");
+      fileInput.type = "file";
+      fileInput.accept = ".json,application/json";
+      fileInput.hidden = true;
+
       let expanded = false;
       let current = items;
 
-      const render = () => {
+      const isValidItem = (x) =>
+        x &&
+        typeof x.url === "string" &&
+        x.url.startsWith("/") &&
+        typeof x.id === "string" &&
+        x.id.length > 0 &&
+        typeof x.title === "string" &&
+        Number.isFinite(x.time) &&
+        x.time >= 0 &&
+        Number.isFinite(x.duration) &&
+        x.duration > 0 &&
+        Number.isFinite(x.ts);
+
+      const render = (statusMsg = "") => {
         list.textContent = "";
         actions.textContent = "";
-        notice.textContent = "";
-        if (!current.length) {
-          section.remove();
-          return;
-        }
-        if (current.length >= 450) {
-          notice.textContent = `Tenés ${current.length} marcas guardadas (cerca del límite de 512). Te recomendamos quitar algunos títulos o limpiar el historial.`;
-        }
+        notice.textContent = statusMsg;
 
         const seen = new Set();
         const latestPerTitle = [];
@@ -416,7 +433,7 @@
             const keys = current
               .filter((x) => x.url === item.url)
               .map((x) => `${PREFIX}${x.url}#${x.id}`);
-            chrome.storage.sync.remove(keys, () => {
+            store.remove(keys, () => {
               current = current.filter((x) => x.url !== item.url);
               render();
             });
@@ -436,24 +453,90 @@
             expanded = !expanded;
             render();
           });
-          actions.appendChild(toggle);
+          actions.append(toggle, " ");
         }
 
-        const clear = document.createElement("button");
-        clear.type = "button";
-        clear.textContent = "Limpiar historial";
-        clear.addEventListener("click", () => {
-          const keys = current.map((x) => `${PREFIX}${x.url}#${x.id}`);
-          chrome.storage.sync.remove(keys, () => {
-            current = [];
-            render();
+        if (current.length) {
+          const exp = document.createElement("button");
+          exp.type = "button";
+          exp.textContent = "Exportar historial";
+          exp.addEventListener("click", () => {
+            const blob = new Blob(
+              [JSON.stringify({ version: 1, items: current }, null, 2)],
+              { type: "application/json" }
+            );
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "audiocinemateca-historial.json";
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            notice.textContent = "Historial exportado.";
           });
-        });
-        actions.append(" ", clear);
+          actions.append(exp, " ");
+        }
+
+        const imp = document.createElement("button");
+        imp.type = "button";
+        imp.textContent = "Importar historial";
+        imp.addEventListener("click", () => fileInput.click());
+        actions.append(imp);
+
+        if (current.length) {
+          const clear = document.createElement("button");
+          clear.type = "button";
+          clear.textContent = "Limpiar historial";
+          clear.addEventListener("click", () => {
+            const keys = current.map((x) => `${PREFIX}${x.url}#${x.id}`);
+            store.remove(keys, () => {
+              current = [];
+              render("Historial limpiado.");
+            });
+          });
+          actions.append(" ", clear);
+        }
       };
 
+      fileInput.addEventListener("change", async () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = "";
+        if (!file) return;
+        try {
+          const parsed = JSON.parse(await file.text());
+          const raw = Array.isArray(parsed) ? parsed : parsed?.items;
+          if (!Array.isArray(raw)) throw new Error("invalid");
+
+          const existing = new Map(current.map((x) => [`${PREFIX}${x.url}#${x.id}`, x]));
+          const patch = {};
+          let imported = 0;
+
+          for (const item of raw) {
+            if (!isValidItem(item)) continue;
+            const key = `${PREFIX}${item.url}#${item.id}`;
+            const prev = existing.get(key);
+            if (!prev || item.ts > prev.ts) {
+              patch[key] = item;
+              existing.set(key, item);
+              imported++;
+            }
+          }
+
+          if (!imported) {
+            notice.textContent = "No había marcas nuevas para importar.";
+            return;
+          }
+
+          store.set(patch, () => {
+            current = Array.from(existing.values()).sort((a, b) => b.ts - a.ts);
+            render(`Se importaron ${imported} marcas.`);
+          });
+        } catch {
+          notice.textContent = "El archivo no es un historial válido.";
+        }
+      });
+
       render();
-      section.append(heading, notice, list, actions);
+      section.append(heading, notice, list, actions, fileInput);
 
       const corto = document.getElementById("block-menu-menu-cortometrajes");
       const featured = document.querySelector(".region.region-featured");

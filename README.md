@@ -7,7 +7,7 @@ Extensión no oficial para Chrome/Edge/Brave que suma atajos de teclado, Continu
 ## Funciones
 
 - Atajos de teclado que se activan cuando el foco está dentro de un reproductor.
-- Continuar viendo debajo de los menús principales. Muestra 5 ítems con botón para expandir/contraer (`Ver todos` / `Mostrar menos`), `Quitar` por ítem y `Limpiar historial`.
+- Continuar viendo debajo de los menús principales. Muestra el último episodio de cada título (5 visibles con `Ver todos` / `Mostrar menos`), `Quitar` por título, `Exportar historial`, `Importar historial` (archivo `.json`) y `Limpiar historial`. Se guarda en almacenamiento local del navegador (migra automáticamente lo guardado anteriormente en `sync`).
 - Auto-retomar: guarda el progreso por episodio; al abrir una película, serie, documental o cortometraje empezado, enfoca el último reproductor, salta al minuto guardado e intenta reproducir. Si reproducís o saltás a otro capítulo que también tenía marca guardada, lo retoma desde ahí.
 - Reproducción automática: al terminar un capítulo en una serie, enfoca el siguiente y lo reproduce. Se puede activar o desactivar desde la barra Opciones de reproducción (en la misma página, debajo de Reproducción y descarga).
 - Temporizador de apagado: pausa automáticamente la reproducción pasados 15, 30, 45, 60 o 90 minutos, o al terminar el audio actual.
@@ -30,7 +30,7 @@ Extensión no oficial para Chrome/Edge/Brave que suma atajos de teclado, Continu
 1. Descargá el repositorio (o el `.zip` desde GitHub) y descomprimilo.
 2. Abrí `chrome://extensions` (o `edge://extensions`).
 3. Activá Modo de desarrollador.
-4. Hacé clic en Cargar descomprimida y elegí la carpeta `mejoras-para-audiocinemateca`.
+4. Hacé clic en Cargar descomprimida y elegí la carpeta `mejoras-para-Audiocinemateca-main` (la que contiene `manifest.json`).
 
 ## Notas sobre la reproducción automática
 
