@@ -87,7 +87,23 @@
     if (!audio?.id || pendingResume.has(audio) || !Number.isFinite(audio.duration) || audio.duration < 10) return;
     const key = `${PREFIX}${pageKey}#${audio.id}`;
 
-    if (audio.currentTime >= audio.duration - 15 || audio.currentTime < 5) {
+    if (audio.currentTime >= audio.duration - 15) {
+      if (audios[audios.length - 1] === audio) {
+        const pagePrefix = `${PREFIX}${pageKey}#`;
+        savedMarks.clear();
+        store.get(null, (all) => {
+          const keys = Object.keys(all || {}).filter((k) => k.startsWith(pagePrefix));
+          if (keys.length) store.remove(keys);
+        });
+      } else {
+        savedMarks.delete(audio.id);
+        store.remove(key);
+      }
+      return;
+    }
+
+    if (audio.currentTime < 5) {
+      savedMarks.delete(audio.id);
       store.remove(key);
       return;
     }
