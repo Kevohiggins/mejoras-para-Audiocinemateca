@@ -154,7 +154,7 @@
     const key = e.key.toLowerCase();
 
     if (key === "arrowleft" || key === "arrowright") {
-      const step = e.ctrlKey ? 30 : e.shiftKey ? 60 : 10;
+      const step = e.ctrlKey ? 30 : e.shiftKey ? 60 : 5;
       e.preventDefault();
       audio.currentTime =
         key === "arrowleft"
@@ -173,13 +173,10 @@
       audio.paused ? audio.play() : audio.pause();
     } else if (key === "j") {
       e.preventDefault();
-      audio.currentTime = Math.max(0, audio.currentTime - (e.shiftKey ? 60 : 10));
+      audio.currentTime = Math.max(0, audio.currentTime - 10);
     } else if (key === "l") {
       e.preventDefault();
-      audio.currentTime = Math.min(
-        audio.duration || Infinity,
-        audio.currentTime + (e.shiftKey ? 60 : 10)
-      );
+      audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + 10);
     } else if (key === "arrowup") {
       e.preventDefault();
       audio.volume = Math.min(1, Math.round((audio.volume + 0.05) * 100) / 100);

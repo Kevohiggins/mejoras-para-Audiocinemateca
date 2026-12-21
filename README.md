@@ -18,8 +18,8 @@ Extensión no oficial para Chrome/Edge/Brave que suma atajos de teclado, Continu
 | Tecla | Acción |
 | --- | --- |
 | `Espacio` o `K` | Reproducir / Pausar |
-| `←` o `J` | Retroceder 10s (`Ctrl` + flecha: 30s, `Shift` + tecla: 1 min) |
-| `→` o `L` | Avanzar 10s (`Ctrl` + flecha: 30s, `Shift` + tecla: 1 min) |
+| `←` / `→` | Retroceder / avanzar 5s (`Ctrl` + flecha: 30s, `Shift` + flecha: 1 min) |
+| `J` / `L` | Retroceder / avanzar 10s |
 | `Shift` + `N` / `Shift` + `P` | Siguiente / anterior episodio |
 | `↑` / `↓` | Volumen +5% / -5% |
 | `M` | Silenciar / Quitar silencio |
