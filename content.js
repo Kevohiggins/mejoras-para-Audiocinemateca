@@ -6,7 +6,10 @@
   const pendingResume = new WeakSet();
   const resumedAudios = new WeakSet();
   const savedMarks = new Map();
+  const silenceState = new WeakMap();
+  const SILENCE_THRESHOLD = 0.005;
   let autoplayEnabled = true;
+  let skipSilenceEnabled = false;
   let sleepTimer = null;
   let sleepAtEnd = false;
   let setSleepStatus = () => {};
@@ -15,6 +18,7 @@
     store.get(null, (local) => {
       if (local?.migratedFromSync || !chrome.storage.sync) {
         autoplayEnabled = local?.autoplay !== false;
+        skipSilenceEnabled = local?.skipSilence === true;
         resolve(autoplayEnabled);
         return;
       }
@@ -26,16 +30,23 @@
           }
         }
         autoplayEnabled = ("autoplay" in patch ? patch.autoplay : local?.autoplay) !== false;
+        skipSilenceEnabled = local?.skipSilence === true;
         store.set(patch, () => resolve(autoplayEnabled));
       });
     })
   );
 
   chrome.storage.onChanged?.addListener((changes, area) => {
-    if (area === "local" && changes.autoplay) {
+    if (area !== "local") return;
+    if (changes.autoplay) {
       autoplayEnabled = changes.autoplay.newValue !== false;
       const cb = document.getElementById("mca-autoplay");
       if (cb) cb.checked = autoplayEnabled;
+    }
+    if (changes.skipSilence) {
+      skipSilenceEnabled = changes.skipSilence.newValue === true;
+      const cb = document.getElementById("mca-skip-silence");
+      if (cb) cb.checked = skipSilenceEnabled;
     }
   });
 
@@ -83,11 +94,11 @@
         )
     );
 
-  const saveProgress = (audio) => {
+  const saveProgress = (audio, finished = false) => {
     if (!audio?.id || pendingResume.has(audio) || !Number.isFinite(audio.duration) || audio.duration < 10) return;
     const key = `${PREFIX}${pageKey}#${audio.id}`;
 
-    if (audio.currentTime >= audio.duration - 15) {
+    if (finished || audio.currentTime >= audio.duration - 15) {
       if (audios[audios.length - 1] === audio) {
         const pagePrefix = `${PREFIX}${pageKey}#`;
         savedMarks.clear();
@@ -209,6 +220,149 @@
 
   // --- Guardado de progreso + un solo reproductor a la vez + reproducción automática ---
 
+  const getSilenceEntry = (audio) => {
+    let entry = silenceState.get(audio);
+    if (!entry) {
+      entry = { startScanned: false, endScanned: false, totalSize: null, endAt: null, endTriggered: false };
+      silenceState.set(audio, entry);
+    }
+    return entry;
+  };
+
+  const parseTotalSize = (res) => {
+    const cr = res.headers.get("content-range");
+    const m = cr && cr.match(/\/(\d+)$/);
+    return m ? Number(m[1]) : null;
+  };
+
+  const decodeRange = async (audio, rangeHeader, entry) => {
+    const src = audio.currentSrc || audio.src;
+    if (!src) return null;
+    if (new URL(src, location.href).origin !== location.origin) return null;
+    const res = await fetch(src, { headers: { Range: rangeHeader } });
+    if (res.status !== 206) {
+      console.warn(`[mca] Range ${rangeHeader} respondió ${res.status}`);
+      return null;
+    }
+    const total = parseTotalSize(res);
+    if (entry && total) entry.totalSize = total;
+    const buf = await res.arrayBuffer();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    const ctx = new AudioCtx();
+    try {
+      return await ctx.decodeAudioData(buf);
+    } finally {
+      ctx.close().catch(() => {});
+    }
+  };
+
+  const getTotalSize = async (audio, entry) => {
+    if (entry.totalSize) return entry.totalSize;
+    const src = audio.currentSrc || audio.src;
+    if (!src || new URL(src, location.href).origin !== location.origin) return null;
+    const res = await fetch(src, { headers: { Range: "bytes=0-0" } });
+    const total = parseTotalSize(res);
+    if (total) entry.totalSize = total;
+    return total;
+  };
+
+  const isWindowSilent = (decoded, startSample, endSample) => {
+    const channels = decoded.numberOfChannels;
+    for (let c = 0; c < channels; c++) {
+      const data = decoded.getChannelData(c);
+      let sum = 0;
+      let count = 0;
+      for (let i = startSample; i < endSample; i += 8) {
+        const v = data[i];
+        sum += v * v;
+        count++;
+      }
+      if (count > 0 && Math.sqrt(sum / count) > SILENCE_THRESHOLD) return false;
+    }
+    return true;
+  };
+
+  const scanStartSilence = async (audio) => {
+    const entry = getSilenceEntry(audio);
+    if (entry.startScanned || !skipSilenceEnabled || pendingResume.has(audio) || audio.currentTime >= 12) return;
+    if (!(audio.currentSrc || audio.src)) return;
+    entry.startScanned = true;
+    try {
+      const decoded = await decodeRange(audio, "bytes=0-262143", entry);
+      if (!decoded || !skipSilenceEnabled || audio.paused) return;
+      const win = Math.max(1, Math.floor(decoded.sampleRate * 0.05));
+      for (let i = 0; i < decoded.length; i += win) {
+        const end = Math.min(decoded.length, i + win);
+        if (!isWindowSilent(decoded, i, end)) {
+          const startSec = i / decoded.sampleRate;
+          if (startSec > 0.5 && startSec <= 15 && audio.currentTime < startSec - 0.3) {
+            audio.currentTime = startSec;
+          }
+          break;
+        }
+      }
+    } catch (err) {
+      console.warn("[mca] Error al escanear silencio inicial:", err);
+    }
+  };
+
+  const scanEndSilence = async (audio) => {
+    const entry = getSilenceEntry(audio);
+    if (entry.endScanned || !skipSilenceEnabled || !Number.isFinite(audio.duration) || audio.duration <= 30) return;
+    if (audio.duration - audio.currentTime > 180) return;
+    if (!(audio.currentSrc || audio.src)) return;
+    entry.endScanned = true;
+    try {
+      const total = await getTotalSize(audio, entry);
+      if (!total) return;
+      const startByte = Math.max(0, total - 3145728);
+      const decoded = await decodeRange(audio, `bytes=${startByte}-${total - 1}`, entry);
+      if (!decoded) return;
+      const win = Math.max(1, Math.floor(decoded.sampleRate * 0.05));
+      let lastSound = decoded.length;
+      for (let i = decoded.length - win; i >= 0; i -= win) {
+        if (!isWindowSilent(decoded, i, Math.min(decoded.length, i + win))) {
+          lastSound = Math.min(decoded.length, i + win);
+          break;
+        }
+        lastSound = i;
+      }
+      const tailSilence = (decoded.length - lastSound) / decoded.sampleRate;
+      if (tailSilence >= 5) {
+        entry.endAt = audio.duration - tailSilence + 0.5;
+        if (skipSilenceEnabled && !entry.endTriggered && !audio.paused && audio.currentTime >= entry.endAt) {
+          entry.endTriggered = true;
+          handleAudioFinished(audio, true);
+        }
+      }
+    } catch (err) {
+      console.warn("[mca] Error al escanear silencio final:", err);
+    }
+  };
+
+  const handleAudioFinished = (audio, finished = false) => {
+    const entry = silenceState.get(audio);
+    if (!audio.paused) audio.pause();
+    audio.currentTime = 0;
+    if (entry) entry.endTriggered = false;
+    saveProgress(audio, finished);
+
+    if (sleepAtEnd) {
+      sleepAtEnd = false;
+      const sel = document.getElementById("mca-sleep");
+      if (sel) sel.value = "";
+      setSleepStatus("", "Temporizador finalizado al terminar el audio.");
+      return;
+    }
+
+    if (!autoplayEnabled || audios.indexOf(audio) >= audios.length - 1) {
+      return;
+    }
+
+    jumpToAudio(audio, 1);
+  };
+
   document.addEventListener(
     "play",
     (e) => {
@@ -217,6 +371,10 @@
         if (a !== e.target && !a.paused) a.pause();
       }
       resumeAudio(e.target, false);
+      if (skipSilenceEnabled) {
+        scanStartSilence(e.target);
+        scanEndSilence(e.target);
+      }
     },
     true
   );
@@ -226,6 +384,15 @@
     (e) => {
       const audio = e.target;
       if (!(audio instanceof HTMLAudioElement)) return;
+      if (skipSilenceEnabled) {
+        const entry = getSilenceEntry(audio);
+        if (!entry.endScanned) scanEndSilence(audio);
+        if (entry.endAt && !entry.endTriggered && audio.currentTime >= entry.endAt) {
+          entry.endTriggered = true;
+          handleAudioFinished(audio, true);
+          return;
+        }
+      }
       const now = Date.now();
       if (now - (lastSave.get(audio) || 0) < 5000) return;
       lastSave.set(audio, now);
@@ -247,19 +414,7 @@
     (e) => {
       const audio = e.target;
       if (!(audio instanceof HTMLAudioElement)) return;
-      saveProgress(audio);
-
-      if (sleepAtEnd) {
-        sleepAtEnd = false;
-        const sel = document.getElementById("mca-sleep");
-        if (sel) sel.value = "";
-        setSleepStatus("", "Temporizador finalizado al terminar el audio.");
-        return;
-      }
-
-      if (!autoplayEnabled) return;
-
-      jumpToAudio(audio, 1);
+      handleAudioFinished(audio, true);
     },
     true
   );
@@ -284,6 +439,21 @@
       store.set({ autoplay: autoplayEnabled });
     });
     autoLabel.append(autoCheck, " Reproducción automática");
+
+    const skipLabel = document.createElement("label");
+    const skipCheck = document.createElement("input");
+    skipCheck.type = "checkbox";
+    skipCheck.id = "mca-skip-silence";
+    skipCheck.checked = skipSilenceEnabled;
+    skipCheck.addEventListener("change", () => {
+      skipSilenceEnabled = skipCheck.checked;
+      store.set({ skipSilence: skipSilenceEnabled });
+      if (skipSilenceEnabled) {
+        const active = audios.find((a) => !a.paused);
+        if (active) scanEndSilence(active);
+      }
+    });
+    skipLabel.append(skipCheck, " Omitir silencios");
 
     const sleepLabel = document.createElement("label");
     sleepLabel.htmlFor = "mca-sleep";
@@ -348,7 +518,7 @@
       }, mins * 60000);
     });
 
-    bar.append(autoLabel, " ", sleepLabel, sleepSelect, sleepInfo, sleepNotice);
+    bar.append(autoLabel, " ", skipLabel, " ", sleepLabel, sleepSelect, sleepInfo, sleepNotice);
     const h2 = Array.from(document.querySelectorAll("h2")).find((el) =>
       /reproducci[oó]n y descarga/i.test(el.textContent || "")
     );
@@ -362,6 +532,7 @@
 
     Promise.all([prefsReady, getProgressList()]).then(([, items]) => {
       autoCheck.checked = autoplayEnabled;
+      skipCheck.checked = skipSilenceEnabled;
       for (const item of items) {
         if (item.url === pageKey) savedMarks.set(item.id, item);
       }
