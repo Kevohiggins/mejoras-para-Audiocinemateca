@@ -10,12 +10,27 @@
   const SILENCE_THRESHOLD = 0.005;
   let autoplayEnabled = true;
   let skipSilenceEnabled = false;
+  let savedVolume = null;
+  let volumeSaveTimer = null;
   let sleepTimer = null;
   let sleepAtEnd = false;
   let setSleepStatus = () => {};
 
+  const clampVolume = (v) => Math.min(1, Math.max(0, Math.round(v * 100) / 100));
+
+  const applyVolume = (vol, sourceAudio = null) => {
+    for (const a of document.querySelectorAll("audio")) {
+      if (a !== sourceAudio && Math.abs(a.volume - vol) > 0.001) {
+        a.volume = vol;
+      }
+    }
+  };
+
   const prefsReady = new Promise((resolve) =>
     store.get(null, (local) => {
+      if (typeof local?.volume === "number" && Number.isFinite(local.volume)) {
+        savedVolume = clampVolume(local.volume);
+      }
       if (local?.migratedFromSync || !chrome.storage.sync) {
         autoplayEnabled = local?.autoplay !== false;
         skipSilenceEnabled = local?.skipSilence === true;
@@ -47,6 +62,10 @@
       skipSilenceEnabled = changes.skipSilence.newValue === true;
       const cb = document.getElementById("mca-skip-silence");
       if (cb) cb.checked = skipSilenceEnabled;
+    }
+    if (changes.volume && typeof changes.volume.newValue === "number" && Number.isFinite(changes.volume.newValue)) {
+      savedVolume = clampVolume(changes.volume.newValue);
+      applyVolume(savedVolume);
     }
   });
 
@@ -133,6 +152,9 @@
 
   // --- Atajos de teclado (solo con foco dentro de un reproductor) ---
   const audios = Array.from(document.querySelectorAll("audio"));
+  prefsReady.then(() => {
+    if (savedVolume !== null) applyVolume(savedVolume);
+  });
 
   const resumeAudio = (audio, forceLoad = true) => {
     if (!audio?.id || resumedAudios.has(audio)) return;
@@ -367,6 +389,9 @@
     "play",
     (e) => {
       if (!(e.target instanceof HTMLAudioElement)) return;
+      if (savedVolume !== null && Math.abs(e.target.volume - savedVolume) > 0.001) {
+        e.target.volume = savedVolume;
+      }
       for (const a of audios) {
         if (a !== e.target && !a.paused) a.pause();
       }
@@ -375,6 +400,23 @@
         scanStartSilence(e.target);
         scanEndSilence(e.target);
       }
+    },
+    true
+  );
+
+  document.addEventListener(
+    "volumechange",
+    (e) => {
+      if (!(e.target instanceof HTMLAudioElement)) return;
+      const vol = clampVolume(e.target.volume);
+      if (savedVolume !== null && Math.abs(vol - savedVolume) < 0.001) return;
+      savedVolume = vol;
+      applyVolume(savedVolume, e.target);
+      clearTimeout(volumeSaveTimer);
+      volumeSaveTimer = setTimeout(() => {
+        volumeSaveTimer = null;
+        store.set({ volume: savedVolume });
+      }, 150);
     },
     true
   );
@@ -420,6 +462,11 @@
   );
 
   window.addEventListener("pagehide", () => {
+    if (volumeSaveTimer) {
+      clearTimeout(volumeSaveTimer);
+      volumeSaveTimer = null;
+      if (savedVolume !== null) store.set({ volume: savedVolume });
+    }
     const active = audios.find((a) => !a.paused);
     if (active) saveProgress(active);
   });
@@ -734,5 +781,130 @@
         else document.body.prepend(section);
       }
     });
+  }
+
+  // --- Inicio de sesión automático ---
+  const AUTO_LOGIN_KEY = "autoLogin";
+  const LOGIN_ATTEMPT_KEY = "mca:autoLoginAt";
+  const MANUAL_LOGOUT_KEY = "mca:manualLogout";
+
+  const loginForm = document.querySelector("#user-login-form, #user-login");
+  if (loginForm) {
+    const nameInput = loginForm.querySelector('input[name="name"]');
+    const passInput = loginForm.querySelector('input[name="pass"]');
+    const submitBtn = loginForm.querySelector('input[type="submit"], button[type="submit"]');
+
+    if (nameInput && passInput) {
+      const wrap = document.createElement("div");
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.id = "mca-autologin";
+      label.append(check, " Recordar cuenta e iniciar sesión automáticamente");
+
+      const forgetBtn = document.createElement("button");
+      forgetBtn.type = "button";
+      forgetBtn.textContent = "Olvidar cuenta";
+      forgetBtn.hidden = true;
+
+      const status = document.createElement("span");
+      status.setAttribute("role", "status");
+
+      wrap.append(label, " ", forgetBtn, " ", status);
+      if (submitBtn?.parentElement) {
+        submitBtn.parentElement.before(wrap);
+      } else {
+        loginForm.appendChild(wrap);
+      }
+
+      const submitForm = () => {
+        if (submitBtn && typeof loginForm.requestSubmit === "function") {
+          loginForm.requestSubmit(submitBtn);
+        } else if (submitBtn) {
+          submitBtn.click();
+        } else {
+          loginForm.submit();
+        }
+      };
+
+      let submitting = false;
+
+      forgetBtn.addEventListener("click", () => {
+        store.remove(AUTO_LOGIN_KEY, () => {
+          check.checked = false;
+          forgetBtn.hidden = true;
+          nameInput.value = "";
+          passInput.value = "";
+          sessionStorage.removeItem(LOGIN_ATTEMPT_KEY);
+          status.textContent = "Cuenta olvidada.";
+        });
+      });
+
+      loginForm.addEventListener("submit", (e) => {
+        if (submitting) return;
+        sessionStorage.removeItem(MANUAL_LOGOUT_KEY);
+        const name = nameInput.value.trim();
+        const pass = passInput.value;
+
+        e.preventDefault();
+        submitting = true;
+        const done = () => submitForm();
+
+        if (check.checked && name && pass) {
+          sessionStorage.removeItem(LOGIN_ATTEMPT_KEY);
+          store.set({ [AUTO_LOGIN_KEY]: { name, pass } }, done);
+        } else {
+          store.remove(AUTO_LOGIN_KEY, done);
+        }
+      });
+
+      store.get(AUTO_LOGIN_KEY, (data) => {
+        const creds = data?.[AUTO_LOGIN_KEY];
+        if (!creds?.name || !creds?.pass) return;
+
+        check.checked = true;
+        forgetBtn.hidden = false;
+
+        const hasError = Boolean(document.querySelector(".messages.error, .messages--error"));
+        const lastAttempt = Number(sessionStorage.getItem(LOGIN_ATTEMPT_KEY) || 0);
+        const recentAttempt = Date.now() - lastAttempt < 15000;
+        const manualLogout = sessionStorage.getItem(MANUAL_LOGOUT_KEY) === "1";
+
+        if (manualLogout) return;
+        if (hasError || recentAttempt) {
+          status.textContent = "No se pudo iniciar sesión automáticamente. Revisá tus datos.";
+          return;
+        }
+
+        nameInput.value = creds.name;
+        passInput.value = creds.pass;
+        sessionStorage.setItem(LOGIN_ATTEMPT_KEY, String(Date.now()));
+        submitting = true;
+        submitForm();
+      });
+    }
+  } else {
+    sessionStorage.removeItem(LOGIN_ATTEMPT_KEY);
+    const logoutLink = document.querySelector('a[href*="logout"]');
+    if (logoutLink) {
+      logoutLink.addEventListener("click", () => {
+        sessionStorage.setItem(MANUAL_LOGOUT_KEY, "1");
+      });
+
+      store.get(AUTO_LOGIN_KEY, (data) => {
+        const creds = data?.[AUTO_LOGIN_KEY];
+        if (!creds?.name || !creds?.pass) return;
+
+        const forgetBtn = document.createElement("button");
+        forgetBtn.type = "button";
+        forgetBtn.textContent = "Olvidar cuenta guardada";
+        forgetBtn.addEventListener("click", () => {
+          store.remove(AUTO_LOGIN_KEY, () => {
+            forgetBtn.remove();
+          });
+        });
+        logoutLink.after(" ", forgetBtn);
+      });
+    }
   }
 })();

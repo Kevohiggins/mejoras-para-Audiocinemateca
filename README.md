@@ -13,6 +13,7 @@ Extensión no oficial para Chrome/Edge/Brave que suma atajos de teclado, Continu
 - Omitir silencios (desactivado por defecto): en la barra Opciones de reproducción. Si lo activás, hace peticiones parciales adicionales al servidor de Audiocinemateca (rango Range) sobre el mismo audio que estás reproduciendo para leer el primer fragmento (~256 KB) y los últimos (~3 MB), detectar silencios largos al inicio y al final y saltarlos. Si queda desactivado, no realiza ninguna petición extra.
 - Temporizador de apagado: pausa automáticamente la reproducción pasados 15, 30, 45, 60 o 90 minutos, o al terminar el audio actual.
 - Un solo reproductor a la vez: al reproducir un audio, pausa automáticamente cualquier otro que esté sonando en la misma página.
+- Inicio de sesión automático (opcional): agrega la casilla `Recordar cuenta e iniciar sesión automáticamente` en el formulario de ingreso. Guarda usuario y contraseña localmente en el navegador (`chrome.storage.local`) y vuelve a iniciar sesión solo cuando se cierra. Se puede borrar en cualquier momento con `Olvidar cuenta`.
 
 ## Atajos
 
